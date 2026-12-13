@@ -2,6 +2,7 @@
   "name": "Forest",
   "description": "Deep greens and sage tones - organic botanical aesthetic",
   "bg": "#F0F4F0",
+  "buildings": "#EDE4E4",
   "text": "#2D4A3E",
   "gradient_color": "#F0F4F0",
   "water": "#B8D4D4",

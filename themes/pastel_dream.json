@@ -1,7 +1,8 @@
 {
   "name": "Pastel Dream",
   "description": "Soft muted pastels with dusty blues and mauves - dreamy artistic aesthetic",
-  "bg": "#FAF7F2",
+  "bg": "#E8EDE4",
+  "buildings": "#EDE4E4",
   "text": "#5D5A6D",
   "gradient_color": "#FAF7F2",
   "water": "#D4E4ED",

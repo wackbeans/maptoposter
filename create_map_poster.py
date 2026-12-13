@@ -122,6 +122,7 @@ def load_theme(theme_name="feature_based"):
             "text": "#000000",
             "gradient_color": "#FFFFFF",
             "water": "#C0C0C0",
+            "buildings": "#525252",
             "parks": "#F0F0F0",
             "road_motorway": "#0A0A0A",
             "road_primary": "#1A1A1A",
@@ -237,15 +238,15 @@ def get_edge_widths_by_type(G):
     
     return edge_widths
 
-def get_coordinates(city, country):
+def get_coordinates(city, state, country):
     """
     Fetches coordinates for a given city and country using geopy.
     Includes rate limiting to be respectful to the geocoding service.
     """
-    coords = f"coords_{city.lower()}_{country.lower()}"
+    coords = f"coords_{city.lower()}_{state.lower()}_{country.lower()}"
     cached = cache_get(coords)
     if cached:
-        print(f"✓ Using cached coordinates for {city}, {country}")
+        print(f"✓ Using cached coordinates for {city}, {state}, {country}")
         return cached
 
     print("Looking up coordinates...")
@@ -254,7 +255,7 @@ def get_coordinates(city, country):
     # Add a small delay to respect Nominatim's usage policy
     time.sleep(1)
     
-    location = geolocator.geocode(f"{city}, {country}")
+    location = geolocator.geocode(f"{city}, {state} ,{country}")
     
     # If geocode returned a coroutine in some environments, run it to get the result.
     if asyncio.iscoroutine(location):
@@ -359,7 +360,12 @@ def fetch_graph(point, dist) -> MultiDiGraph | None:
 
 def fetch_features(point, dist, tags, name) -> GeoDataFrame | None:
     lat, lon = point
-    tag_str = "_".join(tags.keys())
+    tag_str = ""
+    for key, value in tags.items():
+        tag_str += "_" + key
+        for classification in value:
+            tag_str += "_" + classification
+    print(tag_str)
     features = f"{name}_{lat}_{lon}_{dist}_{tag_str}"
     cached = cache_get(features)
     if cached is not None:
@@ -379,13 +385,14 @@ def fetch_features(point, dist, tags, name) -> GeoDataFrame | None:
         print(f"OSMnx error while fetching features: {e}")
         return None
 
-def create_poster(city, country, point, dist, output_file, output_format):
-    print(f"\nGenerating map for {city}, {country}...")
+def create_poster(city, state, country, point, dist, output_file, output_format):
+    print(f"\nGenerating map for {city}, {state}, {country}...")
     
     # Progress bar for data fetching
-    with tqdm(total=3, desc="Fetching map data", unit="step", bar_format='{l_bar}{bar}| {n_fmt}/{total_fmt}') as pbar:
+    with tqdm(total=4, desc="Fetching map data", unit="step", bar_format='{l_bar}{bar}| {n_fmt}/{total_fmt}') as pbar:
         # 1. Fetch Street Network
         pbar.set_description("Downloading street network")
+        print(type(point))
         G = fetch_graph(point, dist)
         if G is None:
             raise RuntimeError("Failed to retrieve street network data.")
@@ -393,19 +400,27 @@ def create_poster(city, country, point, dist, output_file, output_format):
         
         # 2. Fetch Water Features
         pbar.set_description("Downloading water features")
-        water = fetch_features(point, dist, {'natural': 'water', 'waterway': 'riverbank'}, 'water')
+        water = fetch_features(point, dist, {'natural': ['water', 'wetland', 'waterway', 'stream']}, 'water')
         pbar.update(1)
         
         # 3. Fetch Parks
         pbar.set_description("Downloading parks/green spaces")
-        parks = fetch_features(point, dist, {'leisure': 'park', 'landuse': 'grass'}, 'parks')
+        parks = fetch_features(point, dist, {'landuse': 'farmland', 'landuse': ['farmyard', 'forest']}, 'parks')
         pbar.update(1)
-    
+
+        # 4. Fetch Buildings
+        pbar.set_description("Downloading buildings")
+        try:
+            buildings = fetch_features(point, 3*dist/8, {'building': 'yes'}, 'buildings')
+        except:
+            pass
+
+        pbar.update(1)
     print("✓ All data retrieved successfully!")
     
     # 2. Setup Plot
     print("Rendering map...")
-    fig, ax = plt.subplots(figsize=(12, 16), facecolor=THEME['bg'])
+    fig, ax = plt.subplots(figsize=(36, 24), facecolor=THEME['bg'])
     ax.set_facecolor(THEME['bg'])
     ax.set_position((0.0, 0.0, 1.0, 1.0))
 
@@ -435,6 +450,17 @@ def create_poster(city, country, point, dist, output_file, output_format):
             except Exception:
                 parks_polys = parks_polys.to_crs(G_proj.graph['crs'])
             parks_polys.plot(ax=ax, facecolor=THEME['parks'], edgecolor='none', zorder=2)
+
+    if buildings is not None and not buildings.empty:
+        #filter to only polygon etc.
+        buildings_polys = buildings[buildings.geometry.type.isin(['Polygon', 'MultiPolygon'])]
+        if not buildings_polys.empty:
+            # whatever is above
+            try:
+                buildings_polys = ox.projection.project_gdf(buildings_polys)
+            except Exception:
+                buildsings_polys = buildings_polys.to_crs(G_proj.graph['crs'])
+            buildings_polys.plot(ax=ax, facecolor=THEME['buildings'], edgecolor='#CFC6C6', zorder=3)
     
     # Layer 2: Roads with hierarchy coloring
     print("Applying road hierarchy colors...")
@@ -494,7 +520,7 @@ def create_poster(city, country, point, dist, output_file, output_format):
     ax.text(0.5, 0.14, spaced_city, transform=ax.transAxes,
             color=THEME['text'], ha='center', fontproperties=font_main_adjusted, zorder=11)
     
-    ax.text(0.5, 0.10, country.upper(), transform=ax.transAxes,
+    ax.text(0.5, 0.09, country.upper(), transform=ax.transAxes,
             color=THEME['text'], ha='center', fontproperties=font_sub, zorder=11)
     
     lat, lon = point
@@ -502,7 +528,7 @@ def create_poster(city, country, point, dist, output_file, output_format):
     if lon < 0:
         coords = coords.replace("E", "W")
     
-    ax.text(0.5, 0.07, coords, transform=ax.transAxes,
+    ax.text(0.5, 0.06, coords, transform=ax.transAxes,
             color=THEME['text'], alpha=0.7, ha='center', fontproperties=font_coords, zorder=11)
     
     ax.plot([0.4, 0.6], [0.125, 0.125], transform=ax.transAxes, 
@@ -514,9 +540,9 @@ def create_poster(city, country, point, dist, output_file, output_format):
     else:
         font_attr = FontProperties(family='monospace', size=8)
     
-    ax.text(0.98, 0.02, "© OpenStreetMap contributors", transform=ax.transAxes,
-            color=THEME['text'], alpha=0.5, ha='right', va='bottom', 
-            fontproperties=font_attr, zorder=11)
+    #ax.text(0.98, 0.02, "© OpenStreetMap contributors", transform=ax.transAxes,
+    #        color=THEME['text'], alpha=0.5, ha='right', va='bottom', 
+    #        fontproperties=font_attr, zorder=11)
 
     # 5. Save
     print(f"Saving to {output_file}...")
@@ -629,7 +655,10 @@ Examples:
     )
     
     parser.add_argument('--city', '-c', type=str, help='City name')
+    parser.add_argument('--state', '-s', type=str, help='State name')
     parser.add_argument('--country', '-C', type=str, help='Country name')
+    parser.add_argument('--lattitude', '-la', type=float, help='xx.xxxxxxx')
+    parser.add_argument('--longitude', '-lo', type=float, help='xx.xxxxxxx')
     parser.add_argument('--theme', '-t', type=str, default='feature_based', help='Theme name (default: feature_based)')
     parser.add_argument('--distance', '-d', type=int, default=29000, help='Map radius in meters (default: 29000)')
     parser.add_argument('--list-themes', action='store_true', help='List all available themes')
@@ -668,14 +697,25 @@ Examples:
     THEME = load_theme(args.theme)
     
     # Get coordinates and generate poster
+
+    coordinates = (args.lattitude, args.longitude)
     try:
-        coords = get_coordinates(args.city, args.country)
+        print(coordinates)
         output_file = generate_output_filename(args.city, args.theme, args.format)
-        create_poster(args.city, args.country, coords, args.distance, output_file, args.format)
-        
+        create_poster(args.city, args.state, args.country, coordinates, args.distance, output_file, args.format)
+    
         print("\n" + "=" * 50)
         print("✓ Poster generation complete!")
         print("=" * 50)
+
+           
+        #coords = get_coordinates(args.city, args.state, args.country)
+        #output_file = generate_output_filename(args.city, args.theme, args.format)
+        #create_poster(args.city, args.state, args.country, coords, args.distance, output_file, args.format)
+        
+        #print("\n" + "=" * 50)
+        #print("✓ Poster generation complete!")
+        #print("=" * 50)
         
     except Exception as e:
         print(f"\n✗ Error: {e}")
